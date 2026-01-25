@@ -5,7 +5,6 @@ import DeckGL from '@deck.gl/react';
 import { H3HexagonLayer } from '@deck.gl/geo-layers';
 import { Map as MapboxMap } from 'react-map-gl/mapbox';
 import 'mapbox-gl/dist/mapbox-gl.css';
-import { scaleLinear } from 'd3-scale';
 
 const MAPBOX_ACCESS_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN;
 
@@ -29,24 +28,21 @@ type MapProps = {
 export default function Map({ data }: MapProps) {
   const [hoverInfo, setHoverInfo] = useState<any>(null);
 
-  // Calculate max count for color scaling
-  const maxCount = useMemo(() => {
-    return data.length > 0 ? Math.max(...data.map(d => d.count)) : 100;
-  }, [data]);
-
-  const colorScale = useMemo(() => {
-    return scaleLinear<string>()
-      .domain([0, maxCount])
-      .range(['#10B981', '#EF4444']) // emerald-500 to red-500
-      .clamp(true);
-  }, [maxCount]);
-
-  // Convert hex color to RGB array for Deck.gl
+  // Absolute scaling: 0 (Low) to 50+ (High)
+  // Manual Linear Interpolation for robust color scaling
+  // Low (0) -> Green [16, 185, 129]
+  // High (50) -> Red [239, 68, 68]
   const getHexColor = (count: number): [number, number, number] => {
-    const hex = colorScale(count);
-    const r = parseInt(hex.slice(1, 3), 16);
-    const g = parseInt(hex.slice(3, 5), 16);
-    const b = parseInt(hex.slice(5, 7), 16);
+    const max = 50;
+    const t = Math.min(Math.max(count / max, 0), 1); // Clamp 0-1
+
+    const start = [16, 185, 129];
+    const end = [239, 68, 68];
+
+    const r = Math.round(start[0] + t * (end[0] - start[0]));
+    const g = Math.round(start[1] + t * (end[1] - start[1]));
+    const b = Math.round(start[2] + t * (end[2] - start[2]));
+
     return [r, g, b];
   };
 
@@ -66,6 +62,7 @@ export default function Map({ data }: MapProps) {
       pickable: true,
       wireframe: false,
       filled: true,
+      opacity: 0.2, // Transparent enough to see the map
       extruded: show3D,
       getHexagon: d => d.h3_index,
       getFillColor: d => getHexColor(d.count),

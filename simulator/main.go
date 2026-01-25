@@ -16,7 +16,7 @@ import (
 const (
 	KafkaBroker   = "localhost:9092"
 	Topic         = "loc-pings"
-	NumShoppers   = 10000
+	NumShoppers   = 1000
 	EmitFrequency = 1 * time.Second // Each shopper emits once per second
 )
 

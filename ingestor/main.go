@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -81,12 +82,17 @@ func main() {
 				}
 				cellStr := cell.String()
 
-				// Update Redis (Atomic Increment)
-				// We use HINCRBY to increment the count for this cell
-				// Key: "current_density", Field: cellStr
-				err = rdb.HIncrBy(ctx, "current_density", cellStr, 1).Err()
+				// 1. Get current time bucket (1-second resolution)
+				now := time.Now().Unix()
+				key := "density:" + strconv.FormatInt(now, 10)
+
+				// 2. Increment count in this second's bucket
+				pipe := rdb.Pipeline()
+				pipe.HIncrBy(ctx, key, cellStr, 1)
+				pipe.Expire(ctx, key, 10*time.Second) // Auto-delete after 10s
+				_, err = pipe.Exec(ctx)
 				if err != nil {
-					log.Printf("Redis error: %v", err)
+					log.Printf("Redis pipeline error: %v", err)
 				}
 
 				atomic.AddInt64(&processedCount, 1)

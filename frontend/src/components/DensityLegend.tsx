@@ -6,7 +6,7 @@ export default function DensityLegend() {
             <h3 className="font-bold mb-2 text-sm uppercase tracking-wide">Shopper Density</h3>
             <div className="flex items-center space-x-2 text-xs">
                 <span>0</span>
-                <div className="w-32 h-2 rounded bg-gradient-to-r from-emerald-500 to-red-500"></div>
+                <div className="w-32 h-2 rounded bg-gradient-to-r from-yellow-300 via-orange-500 to-red-700"></div>
                 <span>50+</span>
             </div>
         </div>

@@ -28,20 +28,35 @@ type MapProps = {
 export default function Map({ data }: MapProps) {
   const [hoverInfo, setHoverInfo] = useState<any>(null);
 
-  // Absolute scaling: 0 (Low) to 50+ (High)
-  // Manual Linear Interpolation for robust color scaling
-  // Low (0) -> Green [16, 185, 129]
-  // High (50) -> Red [239, 68, 68]
+  // Sequential scaling: Yellow -> Orange -> Red
+  // 0  -> Yellow [253, 224, 71]  (yellow-300)
+  // 25 -> Orange [249, 115, 22]  (orange-500)
+  // 50 -> Red    [185, 28, 28]   (red-700)
   const getHexColor = (count: number): [number, number, number] => {
     const max = 50;
-    const t = Math.min(Math.max(count / max, 0), 1); // Clamp 0-1
+    const val = Math.min(Math.max(count, 0), max);
 
-    const start = [16, 185, 129];
-    const end = [239, 68, 68];
+    // Color Stops
+    const stops = [
+      { val: 0, color: [253, 224, 71] }, // Yellow
+      { val: 25, color: [249, 115, 22] }, // Orange
+      { val: 50, color: [185, 28, 28] }   // Red
+    ];
 
-    const r = Math.round(start[0] + t * (end[0] - start[0]));
-    const g = Math.round(start[1] + t * (end[1] - start[1]));
-    const b = Math.round(start[2] + t * (end[2] - start[2]));
+    // Find segment
+    let start = stops[0];
+    let end = stops[1];
+    if (val > 25) {
+      start = stops[1];
+      end = stops[2];
+    }
+
+    // Interpolate
+    const t = (val - start.val) / (end.val - start.val);
+
+    const r = Math.round(start.color[0] + t * (end.color[0] - start.color[0]));
+    const g = Math.round(start.color[1] + t * (end.color[1] - start.color[1]));
+    const b = Math.round(start.color[2] + t * (end.color[2] - start.color[2]));
 
     return [r, g, b];
   };
@@ -62,7 +77,8 @@ export default function Map({ data }: MapProps) {
       pickable: true,
       wireframe: false,
       filled: true,
-      opacity: 0.2, // Transparent enough to see the map
+      opacity: 0.6, // Transparent enough to see the map
+      coverage: 0.9, // Hexagon gaps
       extruded: show3D,
       getHexagon: d => d.h3_index,
       getFillColor: d => getHexColor(d.count),
@@ -96,7 +112,7 @@ export default function Map({ data }: MapProps) {
         />
 
         {/* View Controls */}
-        <div className="absolute top-4 left-4 z-20 flex flex-col gap-2">
+        <div className="absolute bottom-8 right-4 z-20 flex flex-col gap-2">
           <button
             onClick={() => setShow3D(!show3D)}
             className="bg-slate-900/90 text-white px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-slate-800 transition-colors border border-slate-700 backdrop-blur"

@@ -39,21 +39,54 @@ export default function DashboardPage() {
         }));
     }, [rawData]);
 
+    const { totalShoppers, maxDensity } = useMemo(() => {
+        if (!formattedData.length) return { totalShoppers: 0, maxDensity: 0 };
+        const total = formattedData.reduce((acc, curr) => acc + curr.count, 0);
+        const max = Math.max(...formattedData.map(d => d.count));
+        return { totalShoppers: total, maxDensity: max };
+    }, [formattedData]);
+
     return (
         <main className="relative w-screen h-screen bg-slate-950 overflow-hidden">
             {/* Header Overlay */}
-            <div className="absolute top-0 left-0 p-6 z-10 pointer-events-none">
-                <h1 className="text-3xl font-bold text-white tracking-tighter drop-shadow-md">
-                    Geo<span className="text-emerald-500">Scale</span>
-                </h1>
-                <p className="text-slate-400 text-sm font-medium mt-1">Real-time Density Heatmap</p>
+            <div className="absolute top-6 left-6 z-10 pointer-events-none">
+                <div className="flex items-center gap-3">
+                    <h1 className="text-3xl font-bold text-white tracking-tighter drop-shadow-md">
+                        Geo<span className="text-yellow-400">Scale</span>
+                    </h1>
+                    <div className="flex items-center gap-1.5 bg-slate-900/50 backdrop-blur px-2 py-1 rounded-full border border-slate-800">
+                        <span className="relative flex h-2.5 w-2.5">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                        </span>
+                        <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Live</span>
+                    </div>
+                </div>
+                <div className="flex flex-col mt-1">
+                    <p className="text-slate-400 text-sm font-medium">Real-time Density Heatmap</p>
+                    <p className="text-slate-500 text-xs mt-0.5">Last updated: Just now</p>
+                </div>
             </div>
 
             {/* Stats Overlay */}
-            <div className="absolute bottom-6 left-6 z-10 pointer-events-none bg-slate-900/80 backdrop-blur border border-slate-800 p-4 rounded-xl shadow-2xl">
-                <div className="text-xs text-slate-400 uppercase tracking-wider mb-1">Active Cells</div>
-                <div className="text-2xl font-mono text-white font-bold">
-                    {formattedData.length.toLocaleString()}
+            <div className="absolute bottom-6 left-6 z-10 pointer-events-none flex gap-4">
+                <div className="bg-slate-900/80 backdrop-blur border border-slate-800 p-4 rounded-xl shadow-2xl min-w-[140px]">
+                    <div className="text-xs text-slate-400 uppercase tracking-wider mb-1">Total Shoppers</div>
+                    <div className="text-2xl font-mono text-white font-bold">
+                        {totalShoppers.toLocaleString()}
+                    </div>
+                </div>
+                <div className="bg-slate-900/80 backdrop-blur border border-slate-800 p-4 rounded-xl shadow-2xl min-w-[140px]">
+                    <div className="text-xs text-slate-400 uppercase tracking-wider mb-1">Max Density</div>
+                    <div className="text-2xl font-mono text-white font-bold">
+                        {maxDensity} <span className="text-sm text-slate-500 font-normal">/ cell</span>
+                    </div>
+                </div>
+                <div className="bg-slate-900/80 backdrop-blur border border-slate-800 p-4 rounded-xl shadow-2xl min-w-[140px]">
+                    <div className="text-xs text-slate-400 uppercase tracking-wider mb-1">Active Cells</div>
+                    <div className="text-2xl font-mono text-white font-bold">
+                        {formattedData.length.toLocaleString()}
+                    </div>
                 </div>
             </div>
 

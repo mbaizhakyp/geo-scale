@@ -16,27 +16,50 @@ import (
 // Configuration
 const (
 	KafkaBroker   = "localhost:9092"
-	Topic         = "loc-pings"
+	Topic         = "loc-pings-v2"
 	NumShoppers   = 10000
 	EmitFrequency = 1 * time.Second
 )
 
-// Global Bounding Box (for 5% Global Noise)
+// Global Center for Attractor (Downtown Birmingham approx)
 const (
-	GlobalMinLat = 33.30
-	GlobalMaxLat = 33.70
-	GlobalMinLng = -87.00
-	GlobalMaxLng = -86.50
+	CenterLat = 33.5186
+	CenterLng = -86.8104
+	MaxRadius = 0.40 // ~40-50km roughly in degrees
 )
 
 // Shopper Types
 type ShopperType int
 
 const (
-	TypeConsumer ShopperType = iota // 75%
-	TypeNomad                       // 20%
-	TypeNoise                       // 5%
+	TypeConsumer ShopperType = iota
+	TypeNomad
+	TypeNoise
 )
+
+// --- Major Road Network (Simplified Segments) ---
+type Segment struct {
+	StartLat, StartLng float64
+	EndLat, EndLng     float64
+}
+
+var MajorRoads = []Segment{
+	// I-65 (North-South spine)
+	{33.6000, -86.8200, 33.5000, -86.8200},
+	{33.5000, -86.8200, 33.4000, -86.8000},
+
+	// I-20/59 (East-West diagonal)
+	{33.5400, -86.9500, 33.5200, -86.8000}, // West side
+	{33.5200, -86.8000, 33.5600, -86.6500}, // East side (airport area)
+
+	// US-280 (Southeast corridor - major retail vein)
+	{33.4800, -86.7900, 33.4000, -86.7000},
+	{33.4000, -86.7000, 33.3500, -86.6500},
+
+	// I-459 (Southern loop)
+	{33.3500, -86.9000, 33.3500, -86.8000}, // Hoover area
+	{33.3500, -86.8000, 33.4500, -86.6500}, // Towards Trussville
+}
 
 // Hotspot Configuration (Commercial)
 type RetailHub struct {
@@ -53,7 +76,7 @@ var Hubs = []RetailHub{
 		Lat:    33.4735,
 		Lng:    -86.7750,
 		Weight: 0.30,
-		Sigma:  0.005, // Tight retail cluster
+		Sigma:  0.005,
 	},
 	{
 		Name:   "The Summit",
@@ -87,36 +110,11 @@ type ResidentialZone struct {
 }
 
 var ResidentialZones = []ResidentialZone{
-	{
-		Name:  "Hoover",
-		Lat:   33.4050,
-		Lng:   -86.8110,
-		Sigma: 0.035, // High sigma for Alpha Blending
-	},
-	{
-		Name:  "Bessemer",
-		Lat:   33.4010,
-		Lng:   -86.9540,
-		Sigma: 0.035,
-	},
-	{
-		Name:  "Mountain Brook",
-		Lat:   33.4830,
-		Lng:   -86.7560,
-		Sigma: 0.030,
-	},
-	{
-		Name:  "Gardendale",
-		Lat:   33.6470,
-		Lng:   -86.8120,
-		Sigma: 0.035,
-	},
-	{
-		Name:  "Trussville",
-		Lat:   33.6190,
-		Lng:   -86.6080,
-		Sigma: 0.035,
-	},
+	{Name: "Hoover", Lat: 33.4050, Lng: -86.8110, Sigma: 0.035},
+	{Name: "Bessemer", Lat: 33.4010, Lng: -86.9540, Sigma: 0.035},
+	{Name: "Mountain Brook", Lat: 33.4830, Lng: -86.7560, Sigma: 0.030},
+	{Name: "Gardendale", Lat: 33.6470, Lng: -86.8120, Sigma: 0.035},
+	{Name: "Trussville", Lat: 33.6190, Lng: -86.6080, Sigma: 0.035},
 }
 
 type Ping struct {
@@ -135,7 +133,7 @@ type Shopper struct {
 	DestLng      float64
 	Speed        float64
 	AssignedHub  *RetailHub
-	AssignedZone *ResidentialZone // Current focus zone for nomad
+	AssignedZone *ResidentialZone
 }
 
 func NewShopper(id int) *Shopper {
@@ -147,7 +145,7 @@ func NewShopper(id int) *Shopper {
 	r := rand.Float64()
 
 	if r < 0.75 {
-		// 75% Consumer (Retail)
+		// 75% Consumer
 		s.Type = TypeConsumer
 		hub := selectWeightedHub()
 		s.AssignedHub = hub
@@ -155,19 +153,19 @@ func NewShopper(id int) *Shopper {
 		s.Lng = generateGaussianCoord(hub.Lng, hub.Sigma)
 
 	} else if r < 0.95 {
-		// 20% Nomad (Residential)
+		// 20% Nomad
 		s.Type = TypeNomad
-		// Initial assignment: Any zone (uniform random for start)
 		zone := ResidentialZones[rand.Intn(len(ResidentialZones))]
 		s.AssignedZone = &zone
 		s.Lat = generateGaussianCoord(zone.Lat, zone.Sigma)
 		s.Lng = generateGaussianCoord(zone.Lng, zone.Sigma)
 
 	} else {
-		// 5% Global Noise (Pure Random)
+		// 5% Global Noise
 		s.Type = TypeNoise
-		s.Lat = GlobalMinLat + rand.Float64()*(GlobalMaxLat-GlobalMinLat)
-		s.Lng = GlobalMinLng + rand.Float64()*(GlobalMaxLng-GlobalMinLng)
+		// Random start near center + wide noise
+		s.Lat = generateGaussianCoord(CenterLat, 0.1)
+		s.Lng = generateGaussianCoord(CenterLng, 0.1)
 	}
 
 	s.PickNewDest()
@@ -190,24 +188,13 @@ func selectWeightedHub() *RetailHub {
 	return &Hubs[0]
 }
 
-// Distance-Based Weighting for Nomads
 func pickNextResidentialZone(currentLat, currentLng float64) *ResidentialZone {
 	weights := make([]float64, len(ResidentialZones))
 	totalWeight := 0.0
-
 	for i, z := range ResidentialZones {
 		distSq := (z.Lat-currentLat)*(z.Lat-currentLat) + (z.Lng-currentLng)*(z.Lng-currentLng)
 		dist := math.Sqrt(distSq)
-
-		// Weight = 1 / (Distance + Epsilon)
-		// 3x more likely to be closer? The inverse function does this naturally.
-		// Actually, let's just use inverse distance weighting.
-		epsilon := 0.01 // Avoid division by zero and extreme bias at very close range
-		weight := 1.0 / (dist + epsilon)
-
-		// Optional: Cubic weighting to REALLY prefer closer zones if needed
-		// weight = weight * weight * weight
-
+		weight := 1.0 / (dist + 0.01)
 		weights[i] = weight
 		totalWeight += weight
 	}
@@ -227,34 +214,110 @@ func generateGaussianCoord(mean, sigma float64) float64 {
 	return (rand.NormFloat64() * sigma) + mean
 }
 
+// Geometric primitives for snapping
+func distToSegment(lat, lng, sLat, sLng, eLat, eLng float64) (float64, float64, float64) {
+	// Vector segment
+	dx := eLat - sLat
+	dy := eLng - sLng
+	if dx == 0 && dy == 0 {
+		return math.Hypot(lat-sLat, lng-sLng), sLat, sLng
+	}
+
+	// Project point onto line (parameter t)
+	t := ((lat-sLat)*dx + (lng-sLng)*dy) / (dx*dx + dy*dy)
+
+	// Clamp to segment [0, 1]
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+
+	nearestLat := sLat + t*dx
+	nearestLng := sLng + t*dy
+	dist := math.Hypot(lat-nearestLat, lng-nearestLng)
+	return dist, nearestLat, nearestLng
+}
+
+func snapToRoads(lat, lng float64) (float64, float64) {
+	minDist := 100.0 // Large init
+	bestLat, bestLng := lat, lng
+
+	snapThreshold := 0.015 // ~1.5km capture radius
+
+	for _, seg := range MajorRoads {
+		d, nLat, nLng := distToSegment(lat, lng, seg.StartLat, seg.StartLng, seg.EndLat, seg.EndLng)
+		if d < minDist {
+			minDist = d
+			bestLat = nLat
+			bestLng = nLng
+		}
+	}
+
+	if minDist < snapThreshold {
+		// Add small jitter so they don't form a perfect single-pixel line
+		jitter := 0.0003
+		return bestLat + (rand.Float64()-0.5)*jitter, bestLng + (rand.Float64()-0.5)*jitter
+	}
+
+	return lat, lng
+}
+
+func snapToParking(lat, lng float64, hub *RetailHub) (float64, float64) {
+	// Simulate parking grid logic: Snap to 0.001 grid (~100m)
+	gridSize := 0.0008
+	snappedLat := math.Round(lat/gridSize) * gridSize
+	snappedLng := math.Round(lng/gridSize) * gridSize
+
+	// Ensure we don't snap too far from the Gaussian result (limit error)
+	// Just return snapped
+	return snappedLat, snappedLng
+}
+
 func (s *Shopper) PickNewDest() {
 	if s.Type == TypeConsumer {
-		// Consumer: Stick to assigned Hub
-		s.DestLat = generateGaussianCoord(s.AssignedHub.Lat, s.AssignedHub.Sigma)
-		s.DestLng = generateGaussianCoord(s.AssignedHub.Lng, s.AssignedHub.Sigma)
+		// Retail: Gaussian -> Snap to "Parking Grid"
+		rawLat := generateGaussianCoord(s.AssignedHub.Lat, s.AssignedHub.Sigma)
+		rawLng := generateGaussianCoord(s.AssignedHub.Lng, s.AssignedHub.Sigma)
+		s.DestLat, s.DestLng = snapToParking(rawLat, rawLng, s.AssignedHub)
 
 	} else if s.Type == TypeNomad {
-		// Nomad: Pick a target zone (distance weighted) and drift there
+		// Nomad: Zone -> Gaussian -> Snap to Road
 		targetZone := pickNextResidentialZone(s.Lat, s.Lng)
-		s.AssignedZone = targetZone // Update focus
+		s.AssignedZone = targetZone
 
-		s.DestLat = generateGaussianCoord(targetZone.Lat, targetZone.Sigma)
-		s.DestLng = generateGaussianCoord(targetZone.Lng, targetZone.Sigma)
+		rawLat := generateGaussianCoord(targetZone.Lat, targetZone.Sigma)
+		rawLng := generateGaussianCoord(targetZone.Lng, targetZone.Sigma)
+
+		s.DestLat, s.DestLng = snapToRoads(rawLat, rawLng)
 
 	} else {
-		// Global Noise: Pure Random Walk
-		s.DestLat = GlobalMinLat + rand.Float64()*(GlobalMaxLat-GlobalMinLat)
-		s.DestLng = GlobalMinLng + rand.Float64()*(GlobalMaxLng-GlobalMinLng)
+		// Noise: Pure Random -> Global Attractor check later
+		s.DestLat = generateGaussianCoord(CenterLat, 0.15)
+		s.DestLng = generateGaussianCoord(CenterLng, 0.15)
 	}
 }
 
 func (s *Shopper) Move() {
+	// 1. Calculate Vector
 	dLat := s.DestLat - s.Lat
 	dLng := s.DestLng - s.Lng
 	distSq := dLat*dLat + dLng*dLng
+
+	// 2. Global Attractor (Boundary Dissolution)
+	// If too far from center, pull back slightly
+	distFromCenter := math.Hypot(s.Lat-CenterLat, s.Lng-CenterLng)
+	if distFromCenter > MaxRadius {
+		// Gentle pull towards center
+		pullStr := 0.00005
+		s.Lat += (CenterLat - s.Lat) * pullStr
+		s.Lng += (CenterLng - s.Lng) * pullStr
+	}
+
 	speedSq := s.Speed * s.Speed
 
 	if distSq < speedSq {
+		// Arrived
 		s.Lat = s.DestLat
 		s.Lng = s.DestLng
 		s.PickNewDest()
@@ -268,7 +331,7 @@ func (s *Shopper) Move() {
 
 func main() {
 	log.Println("Starting Mobility Simulator...")
-	log.Printf("Simulating %d shoppers (75%% Hubs, 20%% Nomadic, 5%% Global Noise)", NumShoppers)
+	log.Printf("Simulating %d shoppers (Road-Snapped & Micro-Grid)", NumShoppers)
 
 	writer := &kafka.Writer{
 		Addr:     kafka.TCP(KafkaBroker),

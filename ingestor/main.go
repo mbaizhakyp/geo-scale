@@ -18,7 +18,7 @@ import (
 
 const (
 	KafkaBroker  = "localhost:9092"
-	Topic        = "loc-pings"
+	Topic        = "loc-pings-v2"
 	GroupID      = "ingestor-group"
 	RedisAddr    = "localhost:6379"
 	NumWorkers   = 50

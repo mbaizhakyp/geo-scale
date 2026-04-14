@@ -15,7 +15,7 @@ import (
 
 // Configuration
 const (
-	KafkaBroker   = "localhost:9092"
+	KafkaBroker   = "127.0.0.1:9092"
 	Topic         = "loc-pings-v2"
 	NumShoppers   = 10000
 	EmitFrequency = 1 * time.Second

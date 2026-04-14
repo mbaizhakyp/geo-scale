@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	KafkaBroker  = "localhost:9092"
+	KafkaBroker  = "127.0.0.1:9092"
 	Topic        = "loc-pings-v2"
 	GroupID      = "ingestor-group"
-	RedisAddr    = "localhost:6379"
+	RedisAddr    = "127.0.0.1:6379"
 	NumWorkers   = 50
 	H3Resolution = 9
 )

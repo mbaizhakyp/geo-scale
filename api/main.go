@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	RedisAddr = "localhost:6379"
+	RedisAddr = "127.0.0.1:6379"
 	Port      = ":8080"
 )
 

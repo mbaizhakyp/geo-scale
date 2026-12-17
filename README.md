@@ -1,112 +1,140 @@
-# High-Throughput Geospatial Analytics Pipeline
+# GeoScale
 
-A robust, scalable real-time geospatial data processing pipeline written in Go and TypeScript. This project simulates **10,000 active shoppers/vehicles** moving through Birmingham, AL, ingests their movement data via **Kafka**, processes it into **H3 hexagonal grids** for efficient spatial indexing, and exposes real-time density metrics via a **Next.js** dashboard with 3D visualizations.
+Explore how simulated shopper traffic moves through Birmingham, Alabama. GeoScale turns a stream of coordinates into a map of recent activity, from the citywide pattern down to a single hexagon.
 
-## 🚀 Features
+**[Run locally](#run-locally) · [Follow a ping](#follow-a-ping) · [Inspect the API](#inspect-the-api)**
 
-- **High-Throughput Ingestion**: Handles 10,000+ location events per second using Apache Kafka.
-- **Geospatial Indexing**: Utilizes Uber’s H3 (Hexagonal Hierarchical Spatial Index) for fast, uniform spatial bucketing (Resolution 9).
-- **Real-Time Analytics**: Aggregates density data in Redis with atomic operations for millisecond-latency queries.
-- **3D Visualization**: Interactive, hardware-accelerated map using **Deck.GL** and **Mapbox GL JS**.
-- **Modern Frontend**: Built with Next.js 14 (App Router), Tailwind CSS, and SWR for polled real-time updates.
+![GeoScale dashboard showing simulated activity across Birmingham in the tilted map view](docs/birmingham.png)
 
-## 🏗 System Architecture
+## Explore the map
 
-The data flows from the simulator to the frontend dashboard in a unidirectional pipeline:
+Imagine planning store staffing around a rush near Brookwood. Is activity concentrated in a few parking areas or spread across the surrounding streets?
+
+- **For retail analysts** — zoom toward a retail hub, keep **View: 3D** selected, and hover over adjacent cells. The color scale reaches red at 50 pings. Use the tooltip to compare cells above that limit.
+- **For engineers** — compare the map with the API response, then stop the simulator. After queued messages drain, watch the counters return to zero as the time window moves forward.
+
+![Close-up of elevated H3 cells around the UAB campus](docs/uab.png)
+
+Both screenshots use the dashboard with a fixed sample of four simulator ticks (40,000 pings across 2,711 cells). All movement is synthetic. The simulator models weighted retail destinations, residential zones, simplified roads and parking grids.
+
+### What the numbers mean
+
+| Dashboard label | Calculation |
+| --- | --- |
+| Total Shoppers | Sum of all pings in the current second and the previous three seconds |
+| Max Density | Largest ping count in any one cell |
+| Active Cells | Number of H3 cells in the response |
+
+**A shopper can appear more than once.** If one shopper stays in the same cell for four ticks, they can add four to its count. The simulator targets one ping per second from each of 10,000 shoppers. That is the configured input rate, and actual throughput depends on the machine and queue backlog.
+
+## Follow a ping
 
 ```mermaid
-graph TD
-    Sim[Mobility Simulator (Go)] -->|JSON Pings (10k/sec)| Kafka{Kafka Topic: loc-pings}
-    Kafka -->|Consumer Group| Ingest[Ingestor Service (Go)]
-    Ingest -->|Lat/Lng -> H3 Index| H3[Uber H3 Lib]
-    H3 -->|HINCRBY| Redis[(Redis)]
-    
-    subgraph Frontend Layer
-        Browser[Next.js Dashboard] -->|GET /density (1s Poll)| API[Analytics API (Go)]
-    end
-    
-    API -->|HGETALL| Redis
+flowchart TD
+    S[Go simulator] -->|JSON coordinates| K[Kafka · loc-pings-v2]
+    K --> W[Go ingestor · 50 workers]
+    W -->|H3 resolution 9| R[(Redis · one hash per second)]
+    A[Go API] -->|Read four buckets| R
+    R -->|Counts by cell| A
+    D[Next.js dashboard] -->|GET /density every second| A
+    A -->|Merged counts| D
+    D --> M[deck.gl hexagons over Mapbox]
 ```
 
-## 🛠 Technology Stack
+1. The [simulator](simulator/main.go) advances each shopper once per tick and sends a batch to Kafka.
+2. The [ingestor](ingestor/main.go) converts latitude and longitude to an H3 cell. It increments that field in `density:<unix-second>` and sets a ten-second expiry on the hash.
+3. The [API](api/main.go) pipelines four Redis reads and sums matching cells. The ten-second expiry controls cleanup. Only four buckets contribute to the display.
+4. The [dashboard](frontend/src/app/dashboard/page.tsx) polls once a second. The [map layer](frontend/src/components/Map.tsx) uses count for color and, in 3D, height.
 
-### Backend
-- **Go (Golang)**: Core language for high-performance services (Simulator, Ingestor, API).
-- **Apache Kafka**: Distributed event streaming platform for decoupling ingestion from processing.
-- **Redis**: In-memory data structure store for high-speed counter aggregation.
-- **Uber H3**: Hexagonal hierarchical spatial indexing system.
+### Why a peak disappears
 
-### Frontend
-- **Next.js 14**: React framework with App Router.
-- **Deck.GL**: WebGL-powered framework for visual exploratory data analysis of large datasets.
-- **Mapbox GL JS**: Base map provider.
-- **Tailwind CSS**: Utility-first CSS framework for styling.
-- **SWR**: React Hooks for data fetching (used for efficient polling).
+For a single cell, suppose five successive seconds contain 8, 3, 0, 2 and 1 pings. The first four sum to **13**. A second later, the oldest 8 drop out and the newest 1 enters, leaving **6**.
 
-## 🧠 Core Components
+```mermaid
+sequenceDiagram
+    participant UI as Dashboard
+    participant API as Go API
+    participant DB as Redis
+    UI->>API: GET /density at t
+    API->>DB: Read t-3 through t
+    DB-->>API: 8, 3, 0, 2
+    API-->>UI: Cell count 13
+    UI->>API: GET /density at t+1
+    API->>DB: Read t-2 through t+1
+    DB-->>API: 3, 0, 2, 1
+    API-->>UI: Cell count 6
+```
 
-### 1. Mobility Simulator (`/simulator`)
-- **Behavior**: Simulates 10,000 entities within a bounding box of Birmingham, AL.
-- **Movement Model**: Entities pick random destinations and move towards them with a calibrated speed (approx. driving speed).
-- **Output**: Emits JSON payloads `{id, lat, lng, timestamp}` to the `loc-pings` Kafka topic.
+Buckets use **processing time**. A delayed ping contributes when a worker handles it. The consumer uses `FetchMessage` without explicitly committing offsets, so restarting it can replay earlier messages. Treat the map as a streaming demo, especially after a restart.
 
-### 2. Ingestor Service (`/ingestor`)
-- **Role**: Consumes messages from Kafka.
-- **Processing**: Converts raw Latitude/Longitude to an H3 Index (64-bit integer representation).
-- **Storage**: Increments the count for that H3 index in a Redis Hash (`HINCRBY map_density <h3_index> 1`).
-- **Scale**: Designed to run with multiple replicas in a consumer group (currently set to 1 for demo).
+## Run locally
 
-### 3. Analytics API (`/api`)
-- **Endpoint**: `GET /density`
-- **Logic**: Fetches all keys from the Redis hash and returns a JSON map of `{ "h3_index": count }`.
-- **Purpose**: Decouples the frontend from the raw data storage.
+Install Docker with Compose, Go 1.25.1 or later with a C compiler for H3, and Node.js 22 with npm. Use a WebGL-capable browser and a public Mapbox token. Keep this demo on a trusted development machine. The services have no application authentication.
 
-### 4. Visualization Dashboard (`/frontend`)
-- **Tech**: React + Deck.GL (`H3HexagonLayer`).
-- **Rendering**: Extrudes hexagons based on density count.
-- **Color Scale**: Dynamic interpolation from Yellow (Low) → Orange (Medium) → Red (High).
-- **Updates**: Polls the API every 1 second to refresh the heatmap.
+### 1. Start the infrastructure
 
-## 🚦 Getting Started
+From the repository root, start ZooKeeper, Kafka and Redis. Wait for Kafka to finish starting before creating the topic.
 
-### Prerequisites
-- **Docker & Docker Compose** (Essential for infrastructure)
-- **Go 1.22+** (For running services locally)
-- **Node.js 18+** (For frontend)
+```sh
+docker compose up -d
+docker compose ps
+docker compose exec kafka kafka-topics --bootstrap-server 127.0.0.1:9092 \
+  --create --if-not-exists --topic loc-pings-v2 --partitions 1 --replication-factor 1
+go mod download
+```
 
-### Quick Start
+### 2. Start the Go processes
 
-1. **Start Infrastructure (Kafka & Redis)**
-   ```bash
-   docker-compose up -d
-   ```
-   *Wait for containers to be healthy.*
+Use three terminals at the repository root. Leave each process running.
 
-2. **Start the Ingestor** (Terminal 1)
-   ```bash
-   go run ingestor/main.go
-   ```
+| Terminal | Command | What to look for |
+| --- | --- | --- |
+| 1 | `go run ./ingestor` | Waiting for messages, then a heartbeat every ten seconds |
+| 2 | `go run ./api` | HTTP server listening on port 8080 |
+| 3 | `go run ./simulator` | Batch log every five ticks |
 
-3. **Start the API** (Terminal 2)
-   ```bash
-   go run api/main.go
-   ```
+### 3. Open the dashboard
 
-4. **Start the Simulator** (Terminal 3)
-   ```bash
-   go run simulator/main.go
-   ```
+Create `frontend/.env.local` with the following line, replacing the placeholder with your public token. The browser receives this value. Keep secret tokens out of this file.
 
-5. **Start the Frontend** (Terminal 4)
-   ```bash
-   cd frontend
-   npm install
-   npm run dev
-   ```
-   Access the dashboard at [http://localhost:3000/dashboard](http://localhost:3000/dashboard).
+```dotenv
+NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN=your_public_mapbox_token
+```
 
-## 📊 Verification
+Start Next.js in a fourth terminal.
 
-1. **Check Logs**: The Ingestor should log "Processed X messages" indicating active data flow.
-2. **Check API**: Visit `http://localhost:8080/density` to see raw JSON data.
-3. **View Map**: The dashboard should show 3D bars growing in real-time over Birmingham.
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open **[localhost:3000/dashboard](http://localhost:3000/dashboard)**. The root page still shows the Next.js starter.
+
+The **View: 3D** button toggles an overhead view. If the overlay disappears in 2D, switch back to 3D and compare the counters with the API.
+
+## Inspect the API
+
+```sh
+curl -fsS http://localhost:8080/density
+```
+
+A local run returned these entries among others.
+
+```json
+{
+  "8944e820187ffff": 1,
+  "8944e820583ffff": 1,
+  "8944e8209c7ffff": 1
+}
+```
+
+Each key is an H3 cell identifier and each value counts pings. The API omits individual IDs and coordinates.
+
+| Symptom | First check |
+| --- | --- |
+| Empty object `{}` | Check the simulator and ingestor logs. Verify that Kafka has the `loc-pings-v2` topic. |
+| API connection fails | Run `docker compose exec redis redis-cli ping` and look for `PONG`. Restart the API if it exited before Redis was ready. |
+| Counters update but streets are missing | Check the Mapbox token, restart Next.js after editing the environment file and confirm that WebGL works. |
+
+Stop the four foreground processes with Ctrl+C, then run `docker compose down` at the repository root.
